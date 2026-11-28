@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EduGap</title>
+<style>
+:root{--bg:#f4f4fb;--card:#fff;--ink:#1b1b2f;--mute:#666a80;--line:#e4e4f0;--brand:#4f46e5;--soft:#eeedfd;--bad:#c62828;--warn:#a85d00;--good:#1f7a3a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,"Noto Sans Sinhala","Iskoola Pota",sans-serif;padding-bottom:84px}
+header{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;padding:20px 16px 24px;border-radius:0 0 22px 22px}
+header h1{margin:0;font-size:24px}header p{margin:0;font-size:13px;opacity:.9}
+main{max-width:820px;margin:0 auto;padding:14px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:center;gap:4px;padding:8px}
+nav button{flex:1;max-width:160px;border:0;background:none;color:var(--mute);border-radius:12px;padding:8px 2px;font:inherit;font-size:13px}
+nav button.on{background:var(--soft);color:var(--brand);font-weight:700}
+.card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 2px 10px #1b1b2f0d}
+.card h2{margin:0 0 10px;font-size:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stats .card{margin:0}.stats b{display:block;font-size:24px}.mute{color:var(--mute);font-size:13px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:10px}
+input,select,textarea{display:block;width:100%;font:inherit;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:3px}
+.btn{font:inherit;border:0;border-radius:12px;padding:10px 16px;background:var(--brand);color:#fff;cursor:pointer}
+.ghost{background:var(--soft);color:var(--brand)}.del{background:none;color:var(--bad);padding:4px 8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.item{border-top:1px solid var(--line);padding:10px 0}.item:first-of-type{border:0}
+.track{position:relative;height:12px;background:var(--soft);border-radius:8px;margin:6px 0}
+.fill{height:100%;border-radius:8px}.mark{position:absolute;top:-3px;width:3px;height:18px;background:var(--ink)}
+.tag{font-size:12px;color:#fff;border-radius:20px;padding:2px 10px}
+.bad{background:var(--bad)}.warn{background:var(--warn)}.good{background:var(--good)}
+svg{width:100%;height:auto}
+@media print{nav,.btn,.np{display:none!important}body{background:#fff;padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.card{box-shadow:none;border:1px solid var(--line);break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><h1>EduGap</h1><p>Find your learning gaps</p></header>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+"use strict";
+const KEY="edugap-v1", TYPES={exam:["Exam",60],test:["Test",20],assign:["Assignment",20]};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const empty=()=>({subjects:[],marks:[]});
+const num=(v,a,b)=>typeof v==="number"&&v>=a&&v<=b;
+const okId=s=>typeof s==="string"&&/^[a-z0-9]+$/.test(s);
+const valid=d=>!!d&&Array.isArray(d.subjects)&&Array.isArray(d.marks)
+ &&d.subjects.every(s=>s&&okId(s.id)&&typeof s.name==="string"&&num(s.target,1,100)&&num(s.attended,0,1e4)&&num(s.total,0,1e4)&&s.attended<=s.total&&num(s.hours,0,168))
+ &&d.marks.every(m=>m&&okId(m.id)&&okId(m.sid)&&TYPES[m.type]&&num(m.score,0,100)&&/^\d{4}-\d{2}-\d{2}$/.test(m.date));
+let db=empty();try{const d=JSON.parse(localStorage.getItem(KEY));if(valid(d))db=d}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){alert("Could not save data in this browser.")}};
+
+/* analysis */
+const avg=a=>a.reduce((t,x)=>t+x,0)/a.length;
+const marksOf=id=>db.marks.filter(m=>m.sid===id).sort((a,b)=>a.date.localeCompare(b.date));
+function stats(s){
+  const m=marksOf(s.id);
+  let sum=0,w=0;
+  for(const [k,[,wt]] of Object.entries(TYPES)){const v=m.filter(x=>x.type===k).map(x=>x.score);if(v.length){sum+=avg(v)*wt;w+=wt}}
+  const score=w?Math.round(sum/w):null, att=s.total?Math.round(s.attended/s.total*100):null;
+  const gap=score===null?null:Math.max(0,s.target-score);
+  const trend=m.length>1?m[m.length-1].score-m[m.length-2].score:null;
+  let next=null;
+  if(m.length>=3){const x=m.map((_,i)=>i),y=m.map(v=>v.score),mx=avg(x),my=avg(y);
+    const k=x.reduce((t,v,i)=>t+(v-mx)*(y[i]-my),0)/x.reduce((t,v)=>t+(v-mx)**2,0);
+    next=Math.round(Math.min(100,Math.max(0,my+k*(m.length-mx))))}
+  const level=score===null?null:gap===0?["good","Target met"]:gap<=10?["warn","Almost there"]:["bad","Weak"];
+  return {s,m,score,att,gap,trend,next,level};
+}
+function pearson(p){
+  if(p.length<3)return null;
+  const mx=avg(p.map(v=>v[0])),my=avg(p.map(v=>v[1]));
+  let a=0,b=0,c=0;p.forEach(([x,y])=>{a+=(x-mx)*(y-my);b+=(x-mx)**2;c+=(y-my)**2});
+  return b&&c?a/Math.sqrt(b*c):null;
+}
+function advice(r){
+  const t=[];
+  if(r.att!==null&&r.att<80)t.push(`Attendance is ${r.att}% – raise it above 80%.`);
+  if(r.gap>0&&r.s.hours<3)t.push("Add a few more study hours each week.");
+  if(r.trend<0)t.push("Your latest mark dropped – revise that part.");
+  if(r.gap>0&&r.s.note)t.push(`Ask a lecturer about the difficult topic "${esc(r.s.note)}".`);
+  if(r.gap>0&&!t.length)t.push("Practise past papers.");
+  return t;
+}
+
+/* views */
+let tab="dash";
+const TABS={dash:"📊 Dashboard",add:"✏️ Marks",sub:"📚 Subjects",report:"📄 Report"};
+const card=(h,b)=>`<section class="card"><h2>${h}</h2>${b}</section>`;
+const none=t=>`<p class="mute">${t}</p>`;
+function chart(list){
+  if(list.length<2)return none("At least 2 marks are needed to show a trend.");
+  const X=i=>34+i*(300/(list.length-1)), Y=v=>130-v*1.15;
+  return `<svg viewBox="0 0 350 150" role="img" aria-label="Mark trend">`
+    +[0,50,100].map(v=>`<line x1="30" x2="340" y1="${Y(v)}" y2="${Y(v)}" stroke="#e4e4f0"/><text x="2" y="${Y(v)+4}" font-size="10" fill="#666a80">${v}</text>`).join("")
+    +`<polyline fill="none" stroke="#4f46e5" stroke-width="2.5" points="${list.map((m,i)=>X(i)+","+Y(m.score)).join(" ")}"/>`
+    +list.map((m,i)=>`<circle cx="${X(i)}" cy="${Y(m.score)}" r="4" fill="#4f46e5"><title>${m.date}: ${m.score}</title></circle>`).join("")
+    +`<text x="30" y="148" font-size="10" fill="#666a80">${list[0].date}</text><text x="340" y="148" font-size="10" text-anchor="end" fill="#666a80">${list[list.length-1].date}</text></svg>`;
+}
+function dash(){
+  if(!db.subjects.length)return card("Get started",`<p>1. Add subjects<br>2. Enter marks<br>3. View the dashboard</p><button class="btn" data-go="sub">Add a subject</button> <button class="btn ghost" data-act="sample">Sample data</button>`);
+  const all=db.subjects.map(stats), r=all.filter(x=>x.score!==null).sort((a,b)=>b.score-a.score);
+  const weak=r.filter(x=>x.gap>0).sort((a,b)=>b.gap-a.gap);
+  const atts=all.filter(x=>x.att!==null).map(x=>x.att);
+  const c=pearson(r.filter(x=>x.att!==null).map(x=>[x.att,x.score]));
+  const ctext=c===null?"At least 3 subjects with differing values are needed.":(c>.4?"Subjects with higher attendance tend to have higher marks":c<-.4?"Subjects with higher attendance tend to have lower marks":"No clear relationship is visible")+` (r = ${c.toFixed(2)}). With so few subjects, this does not prove a cause.`;
+  return `<div class="stats">
+   <div class="card"><b>${r.length?Math.round(avg(r.map(x=>x.score)))+"%":"-"}</b><span class="mute">Overall average</span></div>
+   <div class="card"><b>${atts.length?Math.round(avg(atts))+"%":"-"}</b><span class="mute">Attendance</span></div>
+   <div class="card"><b>${weak.length}</b><span class="mute">Subjects below target</span></div>
+   <div class="card"><b>${weak.length?esc(weak[0].s.name):"-"}</b><span class="mute">Largest gap</span></div></div>`
+  +card("Subject ranking",r.length?r.map((x,i)=>`<div class="item"><div class="row"><b>${i+1}. ${esc(x.s.name)}</b><span class="tag ${x.level[0]}">${x.level[1]}</span></div>
+     <div class="track"><div class="fill ${x.level[0]}" style="width:${x.score}%"></div><i class="mark" style="left:calc(${x.s.target}% - 2px)"></i></div>
+     <div class="mute">Score ${x.score}% · Target ${x.s.target}% · Gap ${x.gap} · Attendance ${x.att===null?"-":x.att+"%"} · ${x.s.hours} h/week</div></div>`).join(""):none("No marks yet."))
+  +card("What to do",weak.length?weak.map(x=>`<div class="item"><b>${esc(x.s.name)}</b><ul>${advice(x).map(t=>`<li>${t}</li>`).join("")}</ul></div>`).join(""):none("No subjects below target."))
+  +card("Mark trends and estimate",r.map(x=>`<div class="item"><b>${esc(x.s.name)}</b>${chart(x.m)}<div class="mute">${x.next===null?"3 marks are needed for an estimate.":"Next mark estimate: "+x.next+"% (simple linear trend only)"}</div></div>`).join("")||none("No marks yet."))
+  +card("Attendance and marks",none(ctext));
+}
+const views={
+  dash,
+  sub:()=>card("Add a subject",`<form data-form="sub"><label>Subject name<input name="name" required maxlength="40"></label>
+    <div class="two"><label>Target mark (%)<input type="number" name="target" min="1" max="100" value="75" required></label><label>Study hours per week<input type="number" name="hours" min="0" max="168" step="0.5" value="3" required></label>
+    <label>Days attended<input type="number" name="attended" min="0" max="10000" value="0" required></label><label>Total days<input type="number" name="total" min="0" max="10000" value="0" required></label></div>
+    <label>Difficult topics (if any)<input name="note" maxlength="100"></label><button class="btn">Add</button></form>`)
+    +card("My subjects",db.subjects.map(s=>`<div class="item"><div class="row"><b>${esc(s.name)}</b><button class="del" data-act="delSub" data-id="${s.id}">Delete</button></div>
+      <div class="two">${[["attended","Days attended"],["total","Total days"],["hours","Study hours"],["target","Target"]].map(([k,l])=>`<label>${l}<input type="number" step="any" value="${s[k]}" data-edit="${k}" data-id="${s.id}"></label>`).join("")}</div></div>`).join("")||none("No subjects yet.")),
+  add:()=>(db.subjects.length?card("Enter marks",`<form data-form="mark"><label>Subject<select name="sid">${db.subjects.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select></label>
+    <div class="two"><label>Type<select name="type">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join("")}</select></label><label>Mark (out of 100)<input type="number" name="score" min="0" max="100" step="any" required></label></div>
+    <label>Date<input type="date" name="date" value="${today()}" max="${today()}" required></label><button class="btn">Save</button></form>`):card("Marks",none("Add a subject first.")))
+    +card("Entered marks",[...db.marks].sort((a,b)=>b.date.localeCompare(a.date)).map(m=>`<div class="item row"><span><b>${esc(db.subjects.find(s=>s.id===m.sid)?.name)}</b> · ${TYPES[m.type][0]} · ${m.score}%<br><span class="mute">${m.date}</span></span><button class="del" data-act="delMark" data-id="${m.id}">Delete</button></div>`).join("")||none("Nothing yet.")),
+  report:()=>`<p class="np"><button class="btn" data-act="print">Print / PDF</button> <button class="btn ghost" data-act="export">Backup</button> <button class="del" data-act="clear">Delete all</button></p>
+    <label class="np">Backup import<input type="file" accept=".json" id="imp"></label><h2>Learning report – ${today()}</h2>`+dash()
+    +card("How it is calculated",none("Subject score = Exam 60% + Test 20% + Assignment 20% (weights are rescaled if a type is missing). Gap = target − score. A gap above 10 counts as weak."))
+};
+function render(){
+  $("#nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-go="${k}" class="${k===tab?"on":""}">${v}</button>`).join("");
+  $("#app").innerHTML=views[tab]();
+}
+function sample(){
+  const d=empty(), t=new Date();
+  const ago=n=>new Date(t-n*864e5).toISOString().slice(0,10);
+  [["maths","Mathematics",75,22,32,2,"Calculus",[52,48,45]],["prog","Programming",75,30,32,6,"",[68,76,84]],["db","Database",70,27,32,3,"Normalization",[60,64,63]],["eng","English",65,24,32,2,"",[70,66,72]]]
+  .forEach(([id,name,target,attended,total,hours,note,sc])=>{d.subjects.push({id,name,target,attended,total,hours,note});
+    sc.forEach((score,i)=>d.marks.push({id:uid(),sid:id,type:["assign","test","exam"][i],score,date:ago((2-i)*30+3)}))});
+  return d;
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b)return;
+  if(b.dataset.go){tab=b.dataset.go;render();scrollTo(0,0);return}
+  const a=b.dataset.act,id=b.dataset.id;if(!a)return;
+  if(a==="print")return print();
+  if(a==="export"){const l=document.createElement("a");l.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:"application/json"}));l.download="edugap-backup.json";l.click();return}
+  if(a==="sample")db=sample();
+  if(a==="clear"){if(!confirm("Delete all data?"))return;db=empty()}
+  if(a==="delSub"){if(!confirm("Delete this subject and its marks?"))return;db.subjects=db.subjects.filter(s=>s.id!==id);db.marks=db.marks.filter(m=>m.sid!==id)}
+  if(a==="delMark"){if(!confirm("Delete?"))return;db.marks=db.marks.filter(m=>m.id!==id)}
+  save();render();
+});
+document.addEventListener("submit",e=>{
+  e.preventDefault();
+  const v=Object.fromEntries(new FormData(e.target));
+  if(e.target.dataset.form==="sub"){
+    const s={id:uid(),name:v.name.trim(),note:v.note.trim(),target:+v.target,hours:+v.hours,attended:+v.attended,total:+v.total};
+    if(!s.name)return alert("Enter the subject name.");
+    if(s.attended>s.total)return alert("Days attended cannot exceed total days.");
+    db.subjects.push(s);
+  }else db.marks.push({id:uid(),sid:v.sid,type:v.type,score:+v.score,date:v.date});
+  save();render();
+});
+document.addEventListener("change",async e=>{
+  const el=e.target;
+  if(el.id==="imp"){try{const d=JSON.parse(await el.files[0].text());if(!valid(d))throw 0;if(confirm("Replace the current data?")){db=d;save()}}catch(x){alert("Not a valid backup file.")}render();return}
+  if(!el.dataset.edit)return;
+  const i=db.subjects.findIndex(s=>s.id===el.dataset.id), n={...db.subjects[i],[el.dataset.edit]:el.value===""?NaN:+el.value};
+  if(valid({subjects:[n],marks:[]})){db.subjects[i]=n;save()}else{alert("Invalid value. Days attended cannot exceed total days (change total days first).");render()}
+});
+render();
+</script>
+</body>
+</html>
